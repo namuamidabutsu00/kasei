@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>仮声 ボイスチェンジャー</title>
+<meta name="claude:search" content="ブラウザで動くボイスチェンジャー。録音した声のファイルを読み込み、高さ・声質・声の源・粒子・変調・空間を変形して、MP3で書き出せる。プリセットは人の声、機械、霊と不在、異形、空間と媒体、匿名化、抽象音の系統に分かれ、設定ごとに元の声への戻しにくさを表示する。暗い画面にスペクトログラムが流れる実験室のような道具。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 静かな実験室。正確な道具で、少しだけ不穏
+   IDEA: 能面の裏側。声の型を取り、別の顔をかぶせる台
+   PICTURE: 流れるスペクトログラム（声の形）と、戻しにくさのメーター
+   COLOUR+TYPE: 墨の地、胡粉の白、朱の一点。Zen Kaku Gothic New
+   LAYOUT: 上に声の形と操作、下にプリセットと細部。600px以下は一列 */
+:root{color-scheme:light dark;--bg:light-dark(#ecebe7,#121316);--panel:light-dark(#f8f7f4,#1b1c20);--ink:light-dark(#16171a,#ece9e2);--mute:light-dark(#575a61,#9d9ca4);--line:light-dark(#d3d1cb,#2e2f35);--acc:#e2462c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(16px,3vw,40px) max(4vw,14px) 48px}
+.note{font-size:13px;color:var(--mute);margin:10px 0 0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.top{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.top h1{font-size:clamp(34px,5vw,48px);line-height:1.05;margin:0;font-weight:900;letter-spacing:.04em}
+.top p{margin:0;color:var(--mute);font-size:16px}
+</style>
+<header class="top"><h1>仮声</h1><p>自分で喋って、別のものの声にする。</p></header>
+
+<style>
+.stage{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:16px}
+@media(max-width:900px){.stage{grid-template-columns:minmax(0,1fr)}}
+.scope{position:relative;height:clamp(220px,36vw,380px);background:#0b0b0d;border-radius:14px;overflow:hidden}
+.scope canvas{position:absolute;inset:0;width:100%;height:100%}
+.hint{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#c9c5bc;padding:24px;font-size:15px;line-height:1.7}
+.hint b{color:#fff;font-size:17px}
+.trans{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.msg{font-size:14px;color:var(--mute);margin-top:8px;overflow-wrap:anywhere}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.lvl{font-size:26px;font-weight:900;line-height:1.15;margin-top:4px}
+.meter{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:10px 0 4px}
+.meter i{height:12px;border-radius:3px;background:var(--line)}.meter i.f{background:var(--acc)}
+.card h3{font-size:14px;margin:14px 0 4px;color:var(--mute);font-weight:700}
+.card ul{margin:0;padding-left:1.1em;font-size:14px}
+.out{margin-top:12px;display:none}.out.show{display:block}
+.out audio{width:100%;margin-top:6px}
+</style>
+<section class="stage">
+  <div>
+    <div class="scope">
+      <canvas id="spec"></canvas>
+      <div class="hint" id="hint"><div><b>声を一つ、読み込んでください</b><br>録音した音声か動画を選ぶと、<br>変形された声の形がここに流れます。</div></div>
+    </div>
+    <div class="trans">
+      <label class="btn on">● その場で録る<input id="cam" type="file" accept="video/*" capture="user" hidden></label>
+      <label class="btn">ファイルを選ぶ<input id="file" type="file" accept="audio/*,video/*" hidden></label>
+      <button class="btn" id="play" disabled>▶ 再生</button>
+      <button class="btn" id="ab" disabled>原音と比べる</button>
+      <button class="btn" id="frz" disabled>凍結</button>
+      <button class="btn" id="mic">マイク</button>
+      <button class="btn" id="exp" disabled>MP3で書き出す</button>
+    </div>
+    <div class="msg" id="msg">「その場で録る」でカメラが開いたら、そのまま喋って録画してください（声だけを使います）。ボイスメモの録音を「ファイルを選ぶ」から読み込むこともできます。ループ再生しながら声を選び、最後に書き出します。</div>
+    <div class="out card" id="out">
+      <div id="outT" style="font-weight:700"></div>
+      <audio id="outA" controls></audio>
+      <div class="trans"><button class="btn" id="save">MP3を保存</button></div>
+      <div class="msg" id="saveMsg"></div>
+    </div>
+  </div>
+  <aside class="card" aria-live="polite">
+    <div style="font-size:14px;color:var(--mute)">元の声への戻しにくさ</div>
+    <div class="lvl" id="lvl">—</div>
+    <div class="meter" id="meter"><i></i><i></i><i></i><i></i><i></i></div>
+    <h3>消える手がかり</h3><ul id="lost"></ul>
+    <h3>残る手がかり</h3><ul id="remain"></ul>
+    <p class="note">音響面からの推定です。話す速さ・間・言葉選び・訛りはどの設定でも残るので、完全な匿名は保証できません。</p>
+  </aside>
+</section>
+
+<style>
+.sec-t{font-size:20px;font-weight:700;margin:30px 0 10px}
+.fam{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
+.fam button{flex:none;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:transparent;cursor:pointer}
+.fam button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:8px;margin-top:8px}
+.pre{text-align:left;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);cursor:pointer;min-height:80px}
+.pre b{display:block;font-size:16px}
+.pre span{display:block;font-size:13px;color:var(--mute);line-height:1.4;margin-top:2px}
+.pre em{display:block;font-style:normal;color:var(--acc);font-size:11px;letter-spacing:2px;margin-top:4px}
+.pre.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.tools input{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 12px;font-size:16px;width:13em}
+</style>
+<h2 class="sec-t">声の系統</h2>
+<div class="fam" id="fam" role="tablist"></div>
+<div class="grid" id="grid"></div>
+<div class="tools">
+  <button class="btn" id="mut">少し変異させる</button>
+  <input id="pname" placeholder="今の声に名前をつける" maxlength="20">
+  <button class="btn" id="keep">保存</button>
+</div>
+
+<style>
+.params{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;align-items:start}
+details.card{padding:0}
+details.card summary{padding:12px 16px;cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+.rows{padding:0 16px 12px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;margin:6px 0 10px}
+.row label{font-size:14px}
+.row output{font-size:13px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.row input,.row select{grid-column:1/-1;width:100%}
+.row select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px;margin-top:4px}
+input[type=range]{accent-color:var(--acc);height:30px;margin:0}
+</style>
+<h2 class="sec-t">細かく変える</h2>
+<div class="params" id="params"></div>
+<p class="note">しくみ：声を「声帯の振動（高さ）」と「声道の形（声質）」に分け、別々に動かしてから組み直しています。「声の源」で声帯の部分を息やブザーや和音に置き換えると、抑揚ごと消えて元に戻しにくくなります。</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<script>
+{
+const D={pitch:0,formant:0,lifter:60,wobble:0,drift:0,carrier:'none',carrierMix:0,carrierF0:110,chord:'just',smear:0,freezeGain:.8,grainMix:0,grainSize:90,grainDensity:20,grainSpread:.8,grainJitter:0,grainReverse:0,bits:16,down:1,gate:-70,ringMix:0,ringFreq:30,combMix:0,combMs:8,combFb:.7,chorus:0,chorusDepth:.5,filter:'off',filterFreq:1500,filterQ:1,drive:0,reverbMix:.08,reverbSize:1.2,out:0};
+const VOXK=['pitch','formant','lifter','wobble','drift','carrier','carrierMix','carrierF0','chord','smear','freezeGain','grainMix','grainSize','grainDensity','grainSpread','grainJitter','grainReverse','bits','down','gate'];
+const FAM=['人のまま','機械','霊と不在','異形','空間と媒体','匿名','抽象','保存した声'];
+const PRE=[
+['素通し','人のまま','何もしない基準点',{reverbMix:0}],
+['巨人','人のまま','体ごと大きくなる',{pitch:-7,formant:-6}],
+['小さきもの','人のまま','体ごと小さくなる',{pitch:7,formant:6}],
+['低い他人','人のまま','別人の低い声',{pitch:-4,formant:-2}],
+['境界の声','人のまま','性別の手前の声',{pitch:4,formant:-1}],
+['老いた声','人のまま','揺れてこもる',{pitch:-2,formant:-1,wobble:.3,filter:'lowpass',filterFreq:3400,drive:.1}],
+['ロボット','機械','単音のブザーで喋る',{carrier:'pulse',carrierMix:1,carrierF0:110}],
+['自動音声','機械','案内放送の合成声',{carrier:'pulse',carrierMix:.85,carrierF0:190,filter:'bandpass',filterFreq:1800,filterQ:.7,bits:10}],
+['電子合唱','機械','和音で喋る機械',{carrier:'chord',chord:'maj',carrierMix:1,carrierF0:130,chorus:4,chorusDepth:.6,reverbMix:.3,reverbSize:2.5}],
+['故障したAI','機械','欠けて、戻って、崩れる',{wobble:.6,bits:6,down:3,grainMix:.35,grainSize:40,grainDensity:30,grainSpread:.3,grainReverse:.3}],
+['機械の能','機械','面の奥で鳴る管',{formant:-3,carrier:'chord',chord:'fifths',carrierF0:73,carrierMix:.55,combMix:.5,combMs:6,combFb:.75,reverbMix:.45,reverbSize:4}],
+['ささやき','霊と不在','声帯を消して息だけに',{carrier:'noise',carrierMix:1}],
+['幽霊','霊と不在','にじむ息の声',{carrier:'noise',carrierMix:.85,smear:.75,formant:2,filter:'highpass',filterFreq:300,reverbMix:.6,reverbSize:5}],
+['不在の部屋','霊と不在','誰もいない場所の声',{carrier:'noise',carrierMix:.55,lifter:24,smear:.5,filter:'lowpass',filterFreq:2200,reverbMix:.75,reverbSize:7}],
+['第三者ログイン','霊と不在','誰かが中にいる',{pitch:-1,drift:.55,wobble:.3,filter:'bandpass',filterFreq:1400,bits:9,combMix:.2,combMs:11,combFb:.5,reverbMix:.25,reverbSize:1.5}],
+['ホーントロジー','霊と不在','伸びたテープの記憶',{wobble:.35,smear:.2,filter:'lowpass',filterFreq:3200,bits:11,down:2,drive:.25,reverbMix:.35,reverbSize:2.2}],
+['ウタハミ','異形','歌を食む生き物',{formant:5,carrier:'chord',chord:'just',carrierF0:220,carrierMix:.45,grainMix:.45,grainSize:70,grainDensity:25,grainSpread:1.2,grainJitter:7,grainReverse:.25,reverbMix:.4,reverbSize:3}],
+['虫の群れ','異形','高く、多く、金属的',{pitch:12,formant:9,ringMix:.6,ringFreq:170,chorus:6,chorusDepth:.9}],
+['深海のもの','異形','水圧の下の喉',{pitch:-12,formant:-9,filter:'lowpass',filterFreq:900,drive:.2,reverbMix:.6,reverbSize:6}],
+['異形の喉','異形','共鳴する長い管',{pitch:-5,formant:-2,combMix:.7,combMs:3,combFb:.88,drive:.45}],
+['鳴き交わし','異形','声が群れになって返る',{pitch:5,formant:7,grainMix:.7,grainSize:120,grainDensity:12,grainSpread:2,grainJitter:12,grainReverse:.5,reverbMix:.35,reverbSize:2.5}],
+['電話','空間と媒体','狭い帯域の声',{filter:'bandpass',filterFreq:1700,filterQ:1.1,drive:.2,bits:12,reverbMix:0}],
+['古いラジオ','空間と媒体','歪んで揺れる受信',{filter:'bandpass',filterFreq:1300,filterQ:1.6,drive:.5,bits:8,down:2,wobble:.15}],
+['拡声器','空間と媒体','屋外のスピーカー',{filter:'bandpass',filterFreq:1900,filterQ:1.8,drive:.7,reverbMix:.4,reverbSize:3.5}],
+['バックルーム','空間と媒体','黄色い部屋の反響',{filter:'lowpass',filterFreq:2600,combMix:.15,combMs:17,combFb:.4,reverbMix:.55,reverbSize:2.8}],
+['大聖堂','空間と媒体','長い残響',{reverbMix:.75,reverbSize:9}],
+['匿名・軽','匿名','自然さ優先、戻せる余地あり',{pitch:-2,formant:3,drift:.25}],
+['匿名・標準','匿名','抑揚と声質を消す',{formant:3,drift:.4,lifter:30,carrier:'pulse',carrierF0:150,carrierMix:.9}],
+['匿名・強','匿名','息の声で手がかりを消す',{formant:3,drift:.5,lifter:26,carrier:'noise',carrierMix:1,filter:'highpass',filterFreq:250}],
+['凍結ドローン','抽象','「凍結」で一瞬を持続',{freezeGain:1,reverbMix:.5,reverbSize:6}],
+['声の粒子','抽象','言葉が粒に砕ける',{grainMix:1,grainSize:60,grainDensity:40,grainSpread:2.5,grainJitter:7,grainReverse:.5,reverbMix:.3}],
+['スペクトルの霧','抽象','輪郭が溶ける',{smear:.93,reverbMix:.6,reverbSize:5}],
+['純正律の合唱','抽象','7度を含む純正の和音',{carrier:'chord',chord:'just7',carrierF0:98,carrierMix:1,smear:.4,chorus:3,chorusDepth:.4,reverbMix:.55,reverbSize:6}]
+];
+const SEC=[
+['声の骨格',[['pitch','高さ',-24,24,.5,'半音'],['formant','声質（フォルマント）',-12,12,.5,'半音'],['lifter','声道の解像度',8,120,1,''],['wobble','高さの揺らぎ',0,1,.01,'%'],['drift','声質の揺らぎ',0,1,.01,'%']]],
+['声の源',[['carrier','置き換える源',{none:'なし（自分の声帯）',noise:'息（ノイズ）',pulse:'単音のブザー',chord:'和音'}],['carrierMix','置き換え量',0,1,.01,'%'],['carrierF0','源の高さ',40,400,1,'Hz'],['chord','和音の種類',{just:'純正三和音',maj:'平均律三和音',just7:'純正の7度',fifths:'5度の積み重ね',cluster:'半音の房',oct:'オクターブ'}]]],
+['時間とスペクトル',[['smear','スペクトルのにじみ',0,.97,.01,'%'],['freezeGain','凍結した音の量',0,1.5,.01,'%']]],
+['粒子',[['grainMix','粒子の量',0,1,.01,'%'],['grainSize','粒の長さ',15,300,1,'ms'],['grainDensity','粒の密度',1,60,1,'個/秒'],['grainSpread','過去へ遡る幅',.05,2.9,.01,'秒'],['grainJitter','粒の高さのばらつき',0,12,.1,'半音'],['grainReverse','逆再生の割合',0,1,.01,'%']]],
+['変調',[['ringMix','リング変調',0,1,.01,'%'],['ringFreq','リングの周波数',1,1000,1,'Hz',1],['combMix','共鳴管',0,1,.01,'%'],['combMs','共鳴管の長さ',3,30,.1,'ms'],['combFb','共鳴の強さ',0,.95,.01,'%'],['chorus','群れの数',0,6,1,'体'],['chorusDepth','群れの揺れ',0,1,.01,'%']]],
+['劣化と色',[['filter','フィルター',{off:'なし',lowpass:'こもらせる',highpass:'細くする',bandpass:'帯域を絞る'}],['filterFreq','フィルター周波数',80,8000,1,'Hz',1],['filterQ','フィルターの鋭さ',.3,12,.1,''],['drive','歪み',0,1,.01,'%'],['bits','ビット深度',2,16,1,'bit'],['down','サンプル間引き',1,16,1,'倍']]],
+['空間と出力',[['reverbMix','残響の量',0,1,.01,'%'],['reverbSize','空間の大きさ',.3,10,.1,'秒'],['gate','ノイズゲート',-90,-20,1,'dB'],['out','出力',-18,12,.5,'dB']]]
+];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let P={...D},curName='素通し',fam='人のまま';
+const DEFS={};SEC.forEach(s=>s[1].forEach(c=>DEFS[c[0]]=c));
+
+/* ---------- 戻しにくさの推定 ---------- */
+function score(p){
+  let s=0;const lost=[],rem=[];
+  const sh=Math.abs(p.pitch)>=1||Math.abs(p.formant)>=1;
+  const cm=p.carrier==='none'?0:p.carrierMix;
+  if(sh)s+=.8;
+  if(cm>=.85){s+=1.5;lost.push('抑揚（声の高さの動き）')}
+  else if(cm>=.5){s+=.7;lost.push('抑揚の一部')}
+  if(cm<.85)rem.push(Math.abs(p.pitch)>=1?'抑揚の形（ずらしただけなので戻すと近づく）':'抑揚（元の高さの動きのまま）');
+  if(p.drift>=.2){s+=1;lost.push('声質の手がかり（ずらし幅が時間で揺れる）')}
+  else if(Math.abs(p.formant)>=1)rem.push('声質（ずらし幅が一定なので逆算できる）');
+  if(p.lifter<=32){s+=.9;lost.push('声道の細かい形（声質の核）')}
+  else if(Math.abs(p.formant)<1&&p.drift<.2)rem.push('声質の核（声道の形）');
+  if(p.smear>.5||p.grainMix>.5||p.bits<=8||p.down>=4){s+=.5;lost.push('細部の音響情報')}
+  if(p.ringMix>.5||p.combMix>.5||p.chorus>=4)s+=.3;
+  rem.push('話す速さ・間・言葉選び・訛り');
+  return {s:Math.min(5,s),lost,rem};
+}
+const LV=['ほぼ元の声','戻しやすい','戻すのに手間がかかる','戻すのは難しい','音響的にはほぼ戻せない'];
+function showScore(){
+  const r=score(P),n=Math.round(r.s);
+  $('lvl').textContent=LV[Math.min(4,Math.floor(r.s))];
+  [...$('meter').children].forEach((e,i)=>e.classList.toggle('f',i<n));
+  $('lost').innerHTML=r.lost.length?r.lost.map(t=>`<li>${esc(t)}</li>`).join(''):'<li>なし</li>';
+  $('remain').innerHTML=r.rem.map(t=>`<li>${esc(t)}</li>`).join('');
+}
+
+/* ---------- パラメータUI ---------- */
+$('params').innerHTML=SEC.map((s,i)=>`<details class="card"${i<2?' open':''}><summary>${s[0]}</summary><div class="rows">${s[1].map(c=>{
+  if(typeof c[2]==='object')return `<div class="row"><label for="c_${c[0]}">${c[1]}</label><output></output><select id="c_${c[0]}">${Object.entries(c[2]).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>`;
+  return `<div class="row"><label for="c_${c[0]}">${c[1]}</label><output id="o_${c[0]}"></output><input type="range" id="c_${c[0]}" min="${c[6]?0:c[2]}" max="${c[6]?1000:c[3]}" step="${c[6]?1:c[4]}"></div>`;
+}).join('')}</div></details>`).join('');
+const toS=(c,v)=>c[6]?Math.round(1000*Math.log(v/c[2])/Math.log(c[3]/c[2])):v;
+const fromS=(c,s)=>c[6]?Math.round(c[2]*Math.pow(c[3]/c[2],s/1000)):+s;
+function fmt(c,v){
+  if(c[5]==='%')return Math.round(v*100)+'%';
+  if(c[5]==='半音')return (v>0?'+':'')+v+' 半音';
+  if(c[5]==='dB')return (v>0?'+':'')+v+' dB';
+  return (Number.isInteger(v)?v:(+v).toFixed(c[4]<.1?2:1))+(c[5]?' '+c[5]:'');
+}
+function syncUI(){
+  for(const k in DEFS){const c=DEFS[k],el=$('c_'+k);
+    if(typeof c[2]==='object'){el.value=P[k]}else{el.value=toS(c,P[k]);$('o_'+k).textContent=fmt(c,P[k])}}
+  showScore();
+}
+for(const k in DEFS){const c=DEFS[k],el=$('c_'+k);
+  el.addEventListener('input',()=>{
+    P[k]=typeof c[2]==='object'?el.value:fromS(c,el.value);
+    if(typeof c[2]!=='object')$('o_'+k).textContent=fmt(c,P[k]);
+    if(k==='carrier'&&P.carrier!=='none'&&P.carrierMix<.05){P.carrierMix=1;$('c_carrierMix').value=1;$('o_carrierMix').textContent='100%'}
+    curName='カスタム';markPre();showScore();push();
+  });
+}
+
+/* ---------- プリセット ---------- */
+let user=[];try{user=JSON.parse(localStorage.getItem('kasei.user')||'[]')}catch(e){}
+function list(){return fam==='保存した声'?user.map(u=>[u.n,'保存した声','保存した設定',u.p]):PRE.filter(p=>p[1]===fam)}
+function renderFam(){$('fam').innerHTML=FAM.map(f=>`<button role="tab" aria-selected="${f===fam}" class="${f===fam?'on':''}" data-f="${esc(f)}">${esc(f)}</button>`).join('')}
+function renderGrid(){
+  const L=list();
+  $('grid').innerHTML=L.length?L.map((p,i)=>{const n=Math.round(score({...D,...p[3]}).s);
+    return `<button class="pre${p[0]===curName?' on':''}" data-i="${i}"><b>${esc(p[0])}</b><span>${esc(p[2])}</span><em aria-label="戻しにくさ ${n}/5">${'●'.repeat(n)}${'○'.repeat(5-n)}</em></button>`}).join('')
+   :'<p class="note">まだありません。気に入った声に名前をつけて保存すると、ここに並びます。</p>';
+}
+function markPre(){document.querySelectorAll('.pre').forEach(b=>b.classList.toggle('on',b.querySelector('b').textContent===curName))}
+$('fam').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;fam=b.dataset.f;renderFam();renderGrid()});
+$('grid').addEventListener('click',e=>{const b=e.target.closest('.pre');if(!b)return;const p=list()[+b.dataset.i];
+  P={...D,...p[3]};curName=p[0];syncUI();markPre();push();});
+$('mut').onclick=()=>{
+  for(const k in DEFS){const c=DEFS[k];if(typeof c[2]==='object'||['out','gate','bits','down','chorus'].includes(k))continue;
+    if(Math.random()<.45){let v=P[k]+(Math.random()-.5)*(c[3]-c[2])*.18;v=Math.max(c[2],Math.min(c[3],v));P[k]=c[4]>=1?Math.round(v):Math.round(v/c[4])*c[4]}}
+  curName='カスタム';syncUI();markPre();push();
+};
+$('keep').onclick=()=>{const n=$('pname').value.trim()||('声 '+(user.length+1));
+  user=user.filter(u=>u.n!==n);user.push({n,p:{...P}});
+  try{localStorage.setItem('kasei.user',JSON.stringify(user))}catch(e){}
+  curName=n;fam='保存した声';$('pname').value='';renderFam();renderGrid();};
+
+/* ---------- 音の経路 ---------- */
+let wkURL=null;
+async function loadWk(c){
+  try{await c.audioWorklet.addModule('vox-worklet.js')}
+  catch(e){if(!wkURL){const t=await (await fetch('vox-worklet.js')).text();wkURL=URL.createObjectURL(new Blob([t],{type:'text/javascript'}))}await c.audioWorklet.addModule(wkURL)}
+}
+const irCache={};
+function makeIR(c,sec){
+  const key=c.sampleRate+':'+sec.toFixed(1);if(irCache[key]&&c instanceof AudioContext)return irCache[key];
+  const sr=c.sampleRate,n=Math.max(1,Math.floor(sec*sr)),b=c.createBuffer(2,n,sr);
+  for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);let lp=0;
+    for(let i=0;i<n;i++){const t=i/sr;lp+=(Math.random()*2-1-lp)*(.2+.75*Math.exp(-t*3/sec));d[i]=lp*Math.exp(-6.9*t/sec)*(t<.012?t/.012:1)}}
+  if(c instanceof AudioContext)irCache[key]=b;return b;
+}
+function curve(a){const n=2048,cu=new Float32Array(n),k=1+a*40,nk=Math.tanh(k);for(let i=0;i<n;i++){const x=i/(n-1)*2-1;cu[i]=Math.tanh(k*x)/nk}return cu}
+function buildChain(c,P0){
+  const pv={};VOXK.forEach(k=>pv[k]=P0[k]);
+  const vox=new AudioWorkletNode(c,'kasei-vox',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:'explicit',channelInterpretation:'speakers',processorOptions:{p:pv}});
+  const G=v=>{const g=c.createGain();g.gain.value=v;return g};
+  const ringDry=G(1),ringWet=G(0),ringMod=G(0),osc=c.createOscillator();osc.connect(ringMod.gain);osc.start();
+  vox.connect(ringDry);vox.connect(ringMod);ringMod.connect(ringWet);
+  const s1=G(1);ringDry.connect(s1);ringWet.connect(s1);
+  const cD=c.createDelay(.1),cFb=G(0),cWet=G(0),s2=G(1);
+  s1.connect(cD);cD.connect(cFb);cFb.connect(cD);cD.connect(cWet);s1.connect(s2);cWet.connect(s2);
+  const filt=c.createBiquadFilter();s2.connect(filt);
+  const ws=c.createWaveShaper();ws.oversample='2x';filt.connect(ws);
+  const s3=G(1);ws.connect(s3);
+  const voices=[];
+  for(let i=0;i<6;i++){const d=c.createDelay(.1);d.delayTime.value=.011+i*.0063;
+    const lfo=c.createOscillator();lfo.frequency.value=.11+i*.07+Math.random()*.05;const lg=G(0);lfo.connect(lg);lg.connect(d.delayTime);lfo.start();
+    const vg=G(0),pan=c.createStereoPanner();pan.pan.value=(i%2?1:-1)*Math.min(1,.3+.13*i);
+    ws.connect(d);d.connect(vg);vg.connect(pan);pan.connect(s3);voices.push([vg,lg]);}
+  const conv=c.createConvolver(),rvWet=G(0),rvDry=G(1),outG=G(1);
+  s3.connect(rvDry);s3.connect(conv);conv.connect(rvWet);rvDry.connect(outG);rvWet.connect(outG);
+  const lim=c.createDynamicsCompressor();lim.threshold.value=-2;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.002;lim.release.value=.12;
+  outG.connect(lim);
+  let irSize=-1,irT=0,drv=-1;
+  const o={input:vox,output:lim,vox,apply(p,instant){
+    const v={};VOXK.forEach(k=>v[k]=p[k]);vox.port.postMessage({p:v});
+    ringWet.gain.value=p.ringMix;ringDry.gain.value=1-p.ringMix;osc.frequency.value=p.ringFreq;
+    cD.delayTime.value=p.combMs/1000;cFb.gain.value=p.combFb;cWet.gain.value=p.combMix;
+    if(p.filter==='off'){filt.type='allpass';filt.frequency.value=1000;filt.Q.value=.0001}else{filt.type=p.filter;filt.frequency.value=p.filterFreq;filt.Q.value=p.filterQ}
+    if(p.drive!==drv){drv=p.drive;ws.curve=p.drive>.005?curve(p.drive):null}
+    voices.forEach(([vg,lg],i)=>{vg.gain.value=i<p.chorus?.75/Math.sqrt(p.chorus):0;lg.gain.value=p.chorusDepth*.006});
+    rvWet.gain.value=p.reverbMix;rvDry.gain.value=1-p.reverbMix*.55;outG.gain.value=Math.pow(10,p.out/20);
+    if(Math.abs(p.reverbSize-irSize)>.05){
+      const go=()=>{irSize=p.reverbSize;conv.buffer=makeIR(c,p.reverbSize)};
+      if(instant||irSize<0)go();else{clearTimeout(irT);irT=setTimeout(go,150)}
+    }
+  }};
+  o.apply(P0,true);return o;
+}
+
+let ctx=null,chain=null,wet,dry,an,src=null,buf=null,micNode=null,micStream=null,ab=false,frozen=false,fname='voice';
+const msg=t=>$('msg').textContent=t;
+async function ensureCtx(){
+  if(ctx)return;
+  const AC=window.AudioContext||window.webkitAudioContext;
+  ctx=new AC({latencyHint:'interactive'});
+  await loadWk(ctx);
+  chain=buildChain(ctx,P);
+  wet=ctx.createGain();dry=ctx.createGain();dry.gain.value=0;
+  an=ctx.createAnalyser();an.fftSize=4096;an.smoothingTimeConstant=0;an.minDecibels=-100;an.maxDecibels=-20;
+  chain.output.connect(wet);wet.connect(an);dry.connect(an);an.connect(ctx.destination);
+}
+function push(){if(chain)chain.apply(P)}
+function stopAll(){
+  if(src){try{src.stop()}catch(e){}src.disconnect();src=null}
+  if(micNode){micNode.disconnect();micNode=null}
+  if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}
+}
+function startFile(){stopAll();src=ctx.createBufferSource();src.buffer=buf;src.loop=true;src.connect(chain.input);src.connect(dry);src.start()}
+function setUI(){
+  const live=!!src||!!micNode;
+  $('play').disabled=!buf;$('play').textContent=src?'■ 停止':'▶ 再生';$('play').classList.toggle('on',!!src);
+  $('ab').disabled=!live;$('frz').disabled=!live;$('exp').disabled=!buf;
+  $('mic').classList.toggle('on',!!micNode);$('mic').textContent=micNode?'■ マイク停止':'マイク';
+  $('hint').style.display=live?'none':'';
+}
+const onPick=async inp=>{
+  const f=inp.files[0];if(!f)return;
+  try{
+    await ensureCtx();msg('読み込み中…');
+    buf=await ctx.decodeAudioData(await f.arrayBuffer());
+    fname=f.name.replace(/\.[^.]+$/,'').replace(/[^\p{L}\p{N} ._-]/gu,'')||'voice';
+    msg(`${f.name}（${buf.duration.toFixed(1)}秒）をループ再生中。声を選んで、気に入ったら書き出してください。`);
+    await ctx.resume();startFile();
+  }catch(e){msg('このファイルは読み込めませんでした。m4a・mp3・wav・mp4などを試してください。')}
+  inp.value='';setUI();
+};
+$('file').addEventListener('change',()=>onPick($('file')));
+$('cam').addEventListener('change',()=>onPick($('cam')));
+$('play').onclick=async()=>{if(!buf)return;if(src){stopAll()}else{await ctx.resume();startFile()}setUI()};
+$('ab').onclick=()=>{ab=!ab;wet.gain.value=ab?0:1;dry.gain.value=ab?1:0;$('ab').classList.toggle('on',ab);$('ab').textContent=ab?'原音を再生中':'原音と比べる'};
+$('frz').onclick=()=>{frozen=!frozen;chain.vox.port.postMessage({freeze:frozen});$('frz').classList.toggle('on',frozen);$('frz').textContent=frozen?'凍結中（解除）':'凍結'};
+$('mic').onclick=async()=>{
+  try{await ensureCtx();await ctx.resume()}catch(e){}
+  if(micNode){stopAll();setUI();msg('マイクを止めました。');return}
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    stopAll();micStream=st;micNode=ctx.createMediaStreamSource(st);micNode.connect(chain.input);micNode.connect(dry);
+    msg('マイク入力中。ハウリングを防ぐため、必ずヘッドホンで聞いてください。');
+  }catch(e){msg('この画面ではマイクが使えません。録音したファイルを読み込んでください。')}
+  setUI();
+};
+
+/* ---------- 書き出し ---------- */
+let lastBlob=null,outURL=null,dlP=null;
+try{dlP=window.claude&&window.claude.use?window.claude.use('downloads'):null}catch(e){dlP=null}
+function mp3(ab){
+  const enc=new lamejs.Mp3Encoder(2,ab.sampleRate,192),L=ab.getChannelData(0),R=ab.getChannelData(1),bs=1152,parts=[];
+  for(let i=0;i<L.length;i+=bs){const m=Math.min(bs,L.length-i),l=new Int16Array(m),r=new Int16Array(m);
+    for(let j=0;j<m;j++){l[j]=Math.max(-1,Math.min(1,L[i+j]))*32767;r[j]=Math.max(-1,Math.min(1,R[i+j]))*32767}
+    const d=enc.encodeBuffer(l,r);if(d.length)parts.push(new Uint8Array(d));}
+  const e=enc.flush();if(e.length)parts.push(new Uint8Array(e));return new Blob(parts,{type:'audio/mpeg'});
+}
+$('exp').onclick=async()=>{
+  if(!buf)return;
+  if(typeof lamejs==='undefined'){msg('MP3の変換部品が読み込めませんでした。ページを開き直してください。');return}
+  $('exp').disabled=true;$('exp').textContent='書き出し中…';
+  try{
+    const sr=buf.sampleRate,len=Math.ceil((buf.duration+Math.min(10,P.reverbSize)*(P.reverbMix>0?1:0)+.6)*sr);
+    const off=new OfflineAudioContext(2,len,sr);
+    await loadWk(off);
+    const ch=buildChain(off,P);ch.output.connect(off.destination);
+    const s=off.createBufferSource();s.buffer=buf;s.connect(ch.input);s.start(0);
+    const out=await off.startRendering();
+    lastBlob=mp3(out);
+    if(outURL)URL.revokeObjectURL(outURL);outURL=URL.createObjectURL(lastBlob);
+    $('outA').src=outURL;$('outT').textContent=`${fname}_${curName}.mp3（${(lastBlob.size/1048576).toFixed(1)} MB）`;
+    $('out').classList.add('show');$('saveMsg').textContent='';
+    const dl=dlP?await Promise.race([dlP,new Promise(r=>setTimeout(()=>r(null),4000))]):null;
+    $('save').style.display=dl?'':'none';
+    if(!dl)$('saveMsg').textContent='この表示では保存ボタンが使えません。claude.aiでこのページを開くと保存できます。';
+  }catch(e){msg('書き出しに失敗しました：'+(e&&e.message||e))}
+  $('exp').disabled=false;$('exp').textContent='MP3で書き出す';
+};
+$('save').onclick=async()=>{
+  if(!lastBlob)return;
+  try{const dl=await dlP;await dl.save({filename:$('outT').textContent.replace(/（.*$/,''),data:lastBlob});$('saveMsg').textContent='保存しました。'}
+  catch(e){const c=e&&e.code;$('saveMsg').textContent=c==='declined'?'保存をキャンセルしました。':c==='host_unavailable'?'このアプリでは保存できません。ブラウザかパソコンで開いてください。':'保存できませんでした。少し待ってもう一度試してください。'}
+};
+
+/* ---------- スペクトログラム ---------- */
+const cv=$('spec'),g2=cv.getContext('2d');let fd=null;
+function fit(){const r=cv.getBoundingClientRect(),d=Math.min(2,window.devicePixelRatio||1);cv.width=Math.max(1,r.width*d|0);cv.height=Math.max(1,r.height*d|0);g2.fillStyle='#0b0b0d';g2.fillRect(0,0,cv.width,cv.height)}
+const ro=new ResizeObserver(fit);ro.observe(cv);
+const STOPS=[[0,[11,11,13]],[.35,[58,22,18]],[.62,[226,70,44]],[.85,[244,196,160]],[1,[255,255,255]]];
+const LUT=[];for(let i=0;i<256;i++){const t=i/255;let j=0;while(t>STOPS[j+1][0])j++;const[a,ca]=STOPS[j],[b,cb]=STOPS[j+1],f=(t-a)/(b-a);LUT.push(`rgb(${ca.map((v,k)=>Math.round(v+(cb[k]-v)*f)).join(',')})`)}
+function draw(){
+  requestAnimationFrame(draw);
+  if(!an||!(src||micNode))return;
+  if(!fd)fd=new Uint8Array(an.frequencyBinCount);
+  an.getByteFrequencyData(fd);
+  const W=cv.width,H=cv.height,st=Math.max(2,Math.round(2*(window.devicePixelRatio||1))),ny=ctx.sampleRate/2,fmax=Math.min(16000,ny),fmin=50;
+  g2.drawImage(cv,-st,0);
+  for(let y=0;y<H;y+=2){const f=fmin*Math.pow(fmax/fmin,1-y/H),bin=Math.min(fd.length-1,Math.round(f/ny*fd.length));g2.fillStyle=LUT[fd[bin]];g2.fillRect(W-st,y,st,2)}
+}
+requestAnimationFrame(draw);
+
+renderFam();renderGrid();syncUI();
+}
+</script>
+</body>
+</html>
