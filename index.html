@@ -393,15 +393,15 @@ $('exp').onclick=async()=>{
     if(outURL)URL.revokeObjectURL(outURL);outURL=URL.createObjectURL(lastBlob);
     $('outA').src=outURL;$('outT').textContent=`${fname}_${curName}.mp3（${(lastBlob.size/1048576).toFixed(1)} MB）`;
     $('out').classList.add('show');$('saveMsg').textContent='';
-    const dl=dlP?await Promise.race([dlP,new Promise(r=>setTimeout(()=>r(null),4000))]):null;
-    $('save').style.display=dl?'':'none';
-    if(!dl)$('saveMsg').textContent='この表示では保存ボタンが使えません。claude.aiでこのページを開くと保存できます。';
+    $('save').style.display='';
   }catch(e){msg('書き出しに失敗しました：'+(e&&e.message||e))}
   $('exp').disabled=false;$('exp').textContent='MP3で書き出す';
 };
 $('save').onclick=async()=>{
   if(!lastBlob)return;
-  try{const dl=await dlP;await dl.save({filename:$('outT').textContent.replace(/（.*$/,''),data:lastBlob});$('saveMsg').textContent='保存しました。'}
+  const dl=dlP?await Promise.race([dlP,new Promise(r=>setTimeout(()=>r(null),3000))]):null;
+  if(!dl){const a=document.createElement('a');a.href=outURL;a.download=$('outT').textContent.replace(/（.*$/,'');document.body.appendChild(a);a.click();a.remove();$('saveMsg').textContent='保存しました（ダウンロードを確認してください）。';return}
+  try{await dl.save({filename:$('outT').textContent.replace(/（.*$/,''),data:lastBlob});$('saveMsg').textContent='保存しました。'}
   catch(e){const c=e&&e.code;$('saveMsg').textContent=c==='declined'?'保存をキャンセルしました。':c==='host_unavailable'?'このアプリでは保存できません。ブラウザかパソコンで開いてください。':'保存できませんでした。少し待ってもう一度試してください。'}
 };
 
